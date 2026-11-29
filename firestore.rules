@@ -1,0 +1,29 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Each family list lives under lists/<random id>. Only the app (signed in
+    // anonymously) can read or write, and only someone who knows the list id.
+    match /lists/{listId}/items/{itemId} {
+      allow get, list, delete: if request.auth != null;
+      allow create, update: if request.auth != null && validItem(request.resource.data);
+    }
+    match /lists/{listId}/meta/recent {
+      allow get: if request.auth != null;
+      allow create, update: if request.auth != null
+        && request.resource.data.keys().hasOnly(['names'])
+        && request.resource.data.names is list
+        && request.resource.data.names.size() <= 40;
+    }
+    function validItem(d) {
+      return d.keys().hasOnly(['name', 'qty', 'cat', 'done', 'by', 'at', 'doneBy', 'doneAt'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 80
+        && d.qty is string && d.qty.size() <= 20
+        && d.cat is string && d.cat.size() <= 20
+        && d.done is bool
+        && d.by is string && d.by.size() <= 24
+        && d.at is number
+        && (!('doneBy' in d) || (d.doneBy is string && d.doneBy.size() <= 24))
+        && (!('doneAt' in d) || d.doneAt is number);
+    }
+  }
+}
