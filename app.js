@@ -12,7 +12,7 @@ import { firebaseConfig, LIST_ID } from "./config.js";
       allDone: "Tutto preso!", loading: "Carico la lista…",
       emptyH: "La lista è vuota", emptyP: "Scrivi qui sopra cosa manca a casa. Tutta la famiglia lo vede subito.",
       bought: n => `Preso (${n})`, clear: "Svuota presi", clearQ: n => `Togliere ${n} cose già prese?`,
-      clearP: "Spariscono dalla lista per tutti. Restano come suggerimenti veloci.", yesClear: "Sì, togli",
+      clearP: "Spariscono dalla lista per tutti.", yesClear: "Sì, togli",
       cancel: "Annulla", save: "Salva", del: "Elimina", edit: "Modifica",
       name: "Nome", qty: "Quantità", cat: "Reparto",
       youAre: "Chi sei?", youAreP: "Così gli altri vedono chi ha aggiunto cosa.", yourName: "Il tuo nome",
@@ -32,7 +32,7 @@ import { firebaseConfig, LIST_ID } from "./config.js";
       allDone: "All done!", loading: "Loading the list…",
       emptyH: "The list is empty", emptyP: "Type above what the house needs. The whole family sees it right away.",
       bought: n => `Bought (${n})`, clear: "Clear bought", clearQ: n => `Remove ${n} bought items?`,
-      clearP: "They leave the list for everyone and stay as quick suggestions.", yesClear: "Yes, remove",
+      clearP: "They disappear from the list for everyone.", yesClear: "Yes, remove",
       cancel: "Cancel", save: "Save", del: "Delete", edit: "Edit",
       name: "Name", qty: "Quantity", cat: "Aisle",
       youAre: "Who are you?", youAreP: "So everyone can see who added what.", yourName: "Your name",
@@ -167,7 +167,6 @@ import { firebaseConfig, LIST_ID } from "./config.js";
       el("div", { class: "field" }, el("label", { for: "editQty", text: L().qty }),
         el("div", { class: "qtyrow" }, el("button", { class: "step", type: "button", text: "−", "aria-label": "-1", onclick: () => bump(-1) }), qtyI,
           el("button", { class: "step", type: "button", text: "+", "aria-label": "+1", onclick: () => bump(1) }))),
-      el("div", { class: "field" }, el("label", { text: L().cat }), catPicker(cat, (c) => { cat = c; })),
       el("div", { class: "row" }, el("button", { class: "btn danger", type: "button", text: L().del, onclick: remove }), el("button", { class: "btn primary", type: "button", text: L().save, onclick: save }))]);
   };
 
@@ -185,7 +184,7 @@ import { firebaseConfig, LIST_ID } from "./config.js";
     if (!nick) { askName(() => addItem(raw, catOverride)); return; }
     const dupe = items.find(i => !i.done && i.name.toLowerCase() === name.toLowerCase());
     if (dupe && !qty) { toast(`${dupe.name} ✓`); return; }
-    await guard(addDoc(itemsCol, { name, qty, cat: catOverride || guessCat(name), done: false, by: nick, at: Date.now() }));
+    await guard(addDoc(itemsCol, { name, qty, cat: "other", done: false, by: nick, at: Date.now() }));
   };
   const toggle = async (it) => {
     if (!canWrite) return;
@@ -197,10 +196,6 @@ import { firebaseConfig, LIST_ID } from "./config.js";
     if (await guard(deleteDoc(doc(itemsCol, it.id)))) toast(L().removed, L().undo, () => guard(setDoc(doc(itemsCol, it.id), copy)));
   };
   const clearBought = async (done) => {
-    const names = [...done.map(i => i.name), ...recent];
-    const seen = new Set(), next = [];
-    for (const n of names) { const k = n.toLowerCase(); if (!seen.has(k)) { seen.add(k); next.push(n); } if (next.length >= 30) break; }
-    await guard(setDoc(recentRef, { names: next }));
     for (const it of done) await guard(deleteDoc(doc(itemsCol, it.id)));
   };
 
@@ -219,16 +214,10 @@ import { firebaseConfig, LIST_ID } from "./config.js";
     updateHint();
   };
   const updateHint = () => {
-    const v = $("addInput").value.trim();
-    if (!v) { $("hint").textContent = ""; return; }
-    const c = guessCat(parseEntry(v).name);
-    $("hint").innerHTML = L().will(L().cats[c].replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch])));
+    $("hint").hidden = true; /* no category hints: one plain list */
   };
   const renderChips = () => {
-    const onList = new Set(items.filter(i => !i.done).map(i => i.name.toLowerCase()));
-    const list = recent.filter(n => !onList.has(n.toLowerCase())).slice(0, 14);
-    $("chips").replaceChildren(...(canWrite && db ? list : []).map(n => el("button", { class: "chip", type: "button", text: n, onclick: () => addItem(n) })));
-    $("chips").hidden = !list.length || !canWrite || !db;
+    $("chips").replaceChildren(); $("chips").hidden = true; /* no recent suggestions */
   };
   const itemRow = (it) => {
     const meta = it.done && it.doneBy ? L().boughtBy(it.doneBy) : L().addedBy(it.by || "?", ago(it.at));
@@ -247,12 +236,9 @@ import { firebaseConfig, LIST_ID } from "./config.js";
     if (!loaded && !noDb) out.push(el("div", { class: "empty" }, el("div", { class: "basket", text: L().loading })));
     else if (loaded && !items.length) out.push(el("div", { class: "empty" }, el("div", { class: "basket", text: L().emptyH }), el("div", { text: L().emptyP })));
     const open = items.filter(i => !i.done), done = items.filter(i => i.done);
-    for (const c of CAT_ORDER) {
-      const g = open.filter(i => i.cat === c).sort((a, b) => a.at - b.at);
-      if (!g.length) continue;
-      out.push(el("section", { class: "group" },
-        el("h2", {}, el("span", { class: "sw", style: `background:${CAT_COLOR[c]}` }), L().cats[c]),
-        el("ul", { class: "list" }, ...g.map(itemRow))));
+    if (open.length) {
+      open.sort((a, b) => b.at - a.at);
+      out.push(el("section", { class: "group" }, el("ul", { class: "list" }, ...open.map(itemRow))));
     }
     if (done.length) {
       done.sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
@@ -311,10 +297,5 @@ import { firebaseConfig, LIST_ID } from "./config.js";
       if (!snap.metadata.fromCache) { clearTimeout(timer); offline = false; }
       render();
     }, (e) => { console.error(e); clearTimeout(timer); offline = true; loaded = true; render(); });
-    onSnapshot(recentRef, (s) => {
-      const n = s.exists() ? (s.data().names || []) : [];
-      recent = Array.isArray(n) ? n.filter(x => typeof x === "string").map(x => x.slice(0, 80)) : [];
-      renderChips();
-    }, () => {});
   })();
 })();
